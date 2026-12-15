@@ -20,7 +20,7 @@
     "react-resizable-panels": "4.12.2",
     "tailwindcss": "4.3.3",
     "yaml": "2.9.0",
-    "zod": "4.4.3"
+    "zod": "4.6.6"
   },
   "devDependencies": {
     "@playwright/test": "1.66.0",
