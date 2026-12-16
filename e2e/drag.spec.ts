@@ -61,6 +61,46 @@ test("resizes an event from its bottom edge", async ({ page }) => {
   await expect(page.locator(".cm-content")).toContainText('datetime: "2026-01-05 08:00", duration: 90,');
 });
 
+test("does not flash the previous size when a resize ends", async ({ page }) => {
+  const block = await boxOf(eventBlock(page, "Breakfast"));
+  const original = await page.evaluate<string>(`(() => {
+    const block = [...document.querySelectorAll('[data-drag-mode="move"]')].find((element) =>
+      element.textContent.includes("Breakfast"),
+    );
+    window.recordedHeights = [];
+    new MutationObserver(() => window.recordedHeights.push(block.style.height)).observe(block, {
+      attributes: true,
+      attributeFilter: ["style"],
+    });
+    return block.style.height;
+  })()`);
+
+  await dragFrom(page, block.x + block.width / 2, block.y + block.height - 2, {
+    dx: 0,
+    dy: HOUR_HEIGHT,
+  });
+  await expect(page.locator(".cm-content")).toContainText('datetime: "2026-01-05 08:00", duration: 120,');
+
+  const heights = await page.evaluate<string[]>("window.recordedHeights");
+  expect(heights.length).toBeGreaterThan(0);
+  expect(heights).not.toContain(original);
+});
+
+test("clears the drag highlight when a resize changes nothing", async ({ page }) => {
+  const breakfast = eventBlock(page, "Breakfast");
+
+  for (const expected of ["duration: 15,", "duration: 15,"]) {
+    const block = await boxOf(breakfast);
+    await dragFrom(page, block.x + block.width / 2, block.y + block.height - 2, {
+      dx: 0,
+      dy: -HOUR_HEIGHT * 2,
+    });
+    await expect(page.locator(".cm-content")).toContainText(expected);
+  }
+
+  await expect(breakfast).not.toHaveClass(/ring-2/);
+});
+
 test("adds a duration to a flow map event that had none", async ({ page }) => {
   const block = await boxOf(eventBlock(page, "Walk"));
 

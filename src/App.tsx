@@ -355,6 +355,7 @@ type EventEdit = {
 type DragMode = 'move' | 'start' | 'end'
 
 type DragState = {
+  plan: Plan
   event: PlanEvent
   mode: DragMode
   minutes: number
@@ -527,7 +528,11 @@ type EventDrag = {
   startDrag: (start: DragStart) => void
 }
 
-function useEventDrag(onCommit: (edit: EventEdit) => void): EventDrag {
+function hasMoved(drag: DragState): boolean {
+  return drag.minutes !== 0 || drag.days !== 0
+}
+
+function useEventDrag(plan: Plan, onCommit: (edit: EventEdit) => boolean): EventDrag {
   const [drag, setDrag] = useState<DragState | null>(null)
 
   const startDrag = ({ event, pointer }: DragStart): void => {
@@ -537,35 +542,39 @@ function useEventDrag(onCommit: (edit: EventEdit) => void): EventDrag {
     const mode = dragModeOf(pointer.target)
     const columnWidth = pointer.currentTarget.parentElement?.getBoundingClientRect().width ?? DAY_WIDTH
     const origin = { x: pointer.clientX, y: pointer.clientY }
-    let current: DragState = { event, mode, minutes: 0, days: 0 }
+    let current: DragState = { plan, event, mode, minutes: 0, days: 0 }
     setDrag(current)
 
     const track = (move: PointerEvent): void => {
       const minutes = snapMinutes(((move.clientY - origin.y) / HOUR_HEIGHT) * 60)
       const days = mode === 'move' ? Math.round((move.clientX - origin.x) / columnWidth) : 0
       if (minutes === current.minutes && days === current.days) return
-      current = { event, mode, minutes, days }
+      current = { plan, event, mode, minutes, days }
       setDrag(current)
     }
 
-    const stop = (): void => {
+    const release = (): void => {
       window.removeEventListener('pointermove', track)
       window.removeEventListener('pointerup', commit)
-      window.removeEventListener('pointercancel', stop)
+      window.removeEventListener('pointercancel', cancel)
+    }
+
+    const cancel = (): void => {
+      release()
       setDrag(null)
     }
 
     const commit = (): void => {
-      stop()
-      if (current.minutes !== 0 || current.days !== 0) onCommit(toEventEdit(current))
+      release()
+      if (!hasMoved(current) || !onCommit(toEventEdit(current))) setDrag(null)
     }
 
     window.addEventListener('pointermove', track)
     window.addEventListener('pointerup', commit)
-    window.addEventListener('pointercancel', stop)
+    window.addEventListener('pointercancel', cancel)
   }
 
-  return { drag, startDrag }
+  return { drag: drag?.plan === plan ? drag : null, startDrag }
 }
 
 type EventSegment = {
@@ -858,10 +867,10 @@ function PlanCalendar({
   ref,
 }: {
   plan: Plan
-  onEventEdit: (edit: EventEdit) => void
+  onEventEdit: (edit: EventEdit) => boolean
   ref?: Ref<HTMLDivElement>
 }) {
-  const { drag, startDrag } = useEventDrag(onEventEdit)
+  const { drag, startDrag } = useEventDrag(sourcePlan, onEventEdit)
   const baseLayout = useMemo(() => buildLayout(sourcePlan.events, sourcePlan.days), [sourcePlan])
   const plan = useMemo(() => previewPlan(sourcePlan, drag), [sourcePlan, drag])
   const layout = useMemo(
@@ -1004,8 +1013,11 @@ function App() {
     setExportError(null)
   }
 
-  const handleEventEdit = (edit: EventEdit) => {
-    setSource((current) => applyEventEdit(current, edit) ?? current)
+  const handleEventEdit = (edit: EventEdit): boolean => {
+    const next = applyEventEdit(source, edit)
+    if (next === null || next === source) return false
+    setSource(next)
+    return true
   }
 
   const handleExport = async () => {
