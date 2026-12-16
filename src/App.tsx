@@ -8,10 +8,19 @@ import {
   useMemo,
   useRef,
   useState,
+  type PointerEvent as ReactPointerEvent,
   type Ref,
 } from 'react'
 import { Group, Panel, Separator } from 'react-resizable-panels'
-import { parse as parseYaml } from 'yaml'
+import {
+  isMap,
+  isScalar,
+  parseDocument,
+  parse as parseYaml,
+  type Pair,
+  type Scalar,
+  type YAMLMap,
+} from 'yaml'
 import { z } from 'zod'
 
 const MAX_SOURCE_LENGTH = 200_000
@@ -25,6 +34,7 @@ const MAX_DURATION_MINUTES = MAX_DAYS * MINUTES_PER_DAY
 const HOUR_HEIGHT = 46
 const GUTTER_WIDTH = 58
 const DAY_WIDTH = 148
+const SNAP_MINUTES = 15
 
 const PALETTE = {
   violet: { bg: 'bg-violet-200', border: 'border-violet-400', text: 'text-violet-900' },
@@ -46,7 +56,7 @@ const COLOR_NAMES = Object.keys(PALETTE) as [ColorName, ...ColorName[]]
 const DEFAULT_COLOR: ColorName = 'indigo'
 const colorSchema = z.enum(COLOR_NAMES)
 
-type PlanEvent = z.infer<typeof eventSchema> & { id: string }
+type PlanEvent = z.infer<typeof eventSchema> & { id: string; index: number }
 
 type Plan = {
   title: string
@@ -183,6 +193,7 @@ const eventSchema = z
       endDate: end.date,
       startMinutes,
       endMinutes: end.minutes,
+      duration: raw.duration,
       color: raw.color,
     }
   })
@@ -312,7 +323,7 @@ function parsePlan(source: string): { plan: Plan | null; issues: Issue[] } {
   rawEvents.slice(0, MAX_EVENTS).forEach((entry, index) => {
     const parsed = eventSchema.safeParse(entry)
     if (parsed.success) {
-      events.push({ id: `event-${index}`, ...parsed.data })
+      events.push({ id: `event-${index}`, index, ...parsed.data })
       return
     }
     for (const issue of parsed.error.issues) {
@@ -333,6 +344,228 @@ function parsePlan(source: string): { plan: Plan | null; issues: Issue[] } {
     },
     issues,
   }
+}
+
+type EventEdit = {
+  index: number
+  datetime: Moment
+  duration?: number
+}
+
+type DragMode = 'move' | 'start' | 'end'
+
+type DragState = {
+  event: PlanEvent
+  mode: DragMode
+  minutes: number
+  days: number
+}
+
+type TextChange = { from: number; to: number; text: string }
+
+function formatMoment(moment: Moment): string {
+  return `${moment.date} ${formatMinutes(moment.minutes)}`
+}
+
+function eventEndOffset(event: PlanEvent): number {
+  return daysBetween(event.date, event.endDate) * MINUTES_PER_DAY + event.endMinutes
+}
+
+function draggedBounds(drag: DragState): { start: number; end: number } {
+  const start = drag.event.startMinutes
+  const end = eventEndOffset(drag.event)
+
+  if (drag.mode === 'start') {
+    return { start: Math.min(start + drag.minutes, end - SNAP_MINUTES), end }
+  }
+  if (drag.mode === 'end') {
+    const latest = Math.max(end + drag.minutes, start + SNAP_MINUTES)
+    return { start, end: Math.min(latest, start + MAX_DURATION_MINUTES) }
+  }
+
+  const shift = drag.minutes + drag.days * MINUTES_PER_DAY
+  return { start: start + shift, end: end + shift }
+}
+
+function toEventEdit(drag: DragState): EventEdit {
+  const { start, end } = draggedBounds(drag)
+  const dayOffset = Math.floor(start / MINUTES_PER_DAY)
+
+  return {
+    index: drag.event.index,
+    datetime: {
+      date: addDays(drag.event.date, dayOffset),
+      minutes: start - dayOffset * MINUTES_PER_DAY,
+    },
+    duration: drag.mode === 'move' ? drag.event.duration : end - start,
+  }
+}
+
+function applyEditToEvent(event: PlanEvent, edit: EventEdit): PlanEvent {
+  const { date, minutes } = edit.datetime
+  const end = resolveEnd(date, minutes, edit.duration)
+
+  return {
+    ...event,
+    date,
+    startMinutes: minutes,
+    endDate: end.date,
+    endMinutes: end.minutes,
+    duration: edit.duration,
+  }
+}
+
+const SCALAR_QUOTES: Partial<Record<Scalar.Type, string>> = {
+  PLAIN: '',
+  QUOTE_DOUBLE: '"',
+  QUOTE_SINGLE: "'",
+}
+
+function scalarChange(node: unknown, text: string): TextChange | null {
+  if (!isScalar(node) || !node.range || !node.type) return null
+  const quote = SCALAR_QUOTES[node.type]
+  if (quote === undefined) return null
+  return { from: node.range[0], to: node.range[1], text: `${quote}${text}${quote}` }
+}
+
+function findPair(item: YAMLMap, key: string): Pair | undefined {
+  return item.items.find((pair) => isScalar(pair.key) && pair.key.value === key)
+}
+
+function lineIndent(source: string, offset: number): string {
+  const lineStart = source.lastIndexOf('\n', offset - 1) + 1
+  return ' '.repeat(offset - lineStart)
+}
+
+function insertDuration(
+  source: string,
+  item: YAMLMap,
+  datetimePair: Pair,
+  duration: number,
+): TextChange | null {
+  const { key, value } = datetimePair
+  if (!isScalar(key) || !isScalar(value) || !key.range || !value.range) return null
+
+  if (item.flow) {
+    const at = value.range[1]
+    return { from: at, to: at, text: `, duration: ${duration}` }
+  }
+
+  const lineEnd = source.indexOf('\n', value.range[1])
+  const at = lineEnd === -1 ? source.length : lineEnd
+  return { from: at, to: at, text: `\n${lineIndent(source, key.range[0])}duration: ${duration}` }
+}
+
+function durationChange(
+  source: string,
+  item: YAMLMap,
+  datetimePair: Pair,
+  duration: number,
+): TextChange | null {
+  const existing = findPair(item, 'duration')
+  if (existing) return scalarChange(existing.value, String(duration))
+  return insertDuration(source, item, datetimePair, duration)
+}
+
+function eventChanges(source: string, item: YAMLMap, edit: EventEdit): TextChange[] | null {
+  const datetimePair = findPair(item, 'datetime')
+  const datetime = datetimePair && scalarChange(datetimePair.value, formatMoment(edit.datetime))
+  if (!datetimePair || !datetime) return null
+  if (edit.duration === undefined) return [datetime]
+
+  const duration = durationChange(source, item, datetimePair, edit.duration)
+  return duration ? [datetime, duration] : null
+}
+
+function applyEventEdit(source: string, edit: EventEdit): string | null {
+  const document = parseDocument(source, { merge: false })
+  if (document.errors.length > 0) return null
+
+  const item = document.getIn(['events', edit.index], true)
+  if (!isMap(item)) return null
+
+  const changes = eventChanges(source, item, edit)
+  if (!changes) return null
+
+  return changes
+    .sort((a, b) => b.from - a.from)
+    .reduce((text, change) => text.slice(0, change.from) + change.text + text.slice(change.to), source)
+}
+
+function previewPlan(plan: Plan, drag: DragState | null): Plan {
+  if (!drag) return plan
+
+  const moved = applyEditToEvent(drag.event, toEventEdit(drag))
+  const events = plan.events.map((event) => (event.id === moved.id ? moved : event))
+  return { ...plan, events, days: buildDayRange(events, []) }
+}
+
+function snapMinutes(minutes: number): number {
+  return Math.round(minutes / SNAP_MINUTES) * SNAP_MINUTES
+}
+
+function dragModeOf(target: EventTarget): DragMode {
+  const handle = target instanceof Element ? target.closest<HTMLElement>('[data-drag-mode]') : null
+  const mode = handle?.dataset.dragMode
+  return mode === 'start' || mode === 'end' ? mode : 'move'
+}
+
+function dragCursorClass(drag: DragState | null): string {
+  if (!drag) return ''
+  return drag.mode === 'move'
+    ? 'cursor-grabbing **:cursor-grabbing'
+    : 'cursor-ns-resize **:cursor-ns-resize'
+}
+
+type DragStart = {
+  event: PlanEvent
+  pointer: ReactPointerEvent<HTMLElement>
+}
+
+type EventDrag = {
+  drag: DragState | null
+  startDrag: (start: DragStart) => void
+}
+
+function useEventDrag(onCommit: (edit: EventEdit) => void): EventDrag {
+  const [drag, setDrag] = useState<DragState | null>(null)
+
+  const startDrag = ({ event, pointer }: DragStart): void => {
+    if (pointer.button !== 0) return
+    pointer.preventDefault()
+
+    const mode = dragModeOf(pointer.target)
+    const columnWidth = pointer.currentTarget.parentElement?.getBoundingClientRect().width ?? DAY_WIDTH
+    const origin = { x: pointer.clientX, y: pointer.clientY }
+    let current: DragState = { event, mode, minutes: 0, days: 0 }
+    setDrag(current)
+
+    const track = (move: PointerEvent): void => {
+      const minutes = snapMinutes(((move.clientY - origin.y) / HOUR_HEIGHT) * 60)
+      const days = mode === 'move' ? Math.round((move.clientX - origin.x) / columnWidth) : 0
+      if (minutes === current.minutes && days === current.days) return
+      current = { event, mode, minutes, days }
+      setDrag(current)
+    }
+
+    const stop = (): void => {
+      window.removeEventListener('pointermove', track)
+      window.removeEventListener('pointerup', commit)
+      window.removeEventListener('pointercancel', stop)
+      setDrag(null)
+    }
+
+    const commit = (): void => {
+      stop()
+      if (current.minutes !== 0 || current.days !== 0) onCommit(toEventEdit(current))
+    }
+
+    window.addEventListener('pointermove', track)
+    window.addEventListener('pointerup', commit)
+    window.addEventListener('pointercancel', stop)
+  }
+
+  return { drag, startDrag }
 }
 
 type EventSegment = {
@@ -572,17 +805,24 @@ function YamlEditor({
 function EventBlock({
   segment,
   startHour,
+  draggedId,
+  onDragStart,
 }: {
   segment: EventSegment
   startHour: number
+  draggedId?: string
+  onDragStart: (start: DragStart) => void
 }) {
   const { event } = segment
   const colors = PALETTE[event.color]
   const box = segmentBox(segment, startHour)
+  const dragClass = event.id === draggedId ? 'z-10 shadow-lg ring-2 ring-indigo-500' : ''
 
   return (
     <div
-      className={`absolute overflow-hidden border px-1 py-0.5 text-[10px] leading-[1.15] ${colors.bg} ${colors.border} ${colors.text}`}
+      data-drag-mode="move"
+      onPointerDown={(pointer) => onDragStart({ event, pointer })}
+      className={`absolute cursor-grab touch-none overflow-hidden border px-1 py-0.5 text-[10px] leading-[1.15] select-none ${colors.bg} ${colors.border} ${colors.text} ${dragClass}`}
       style={{
         top: box.top,
         height: box.height,
@@ -592,20 +832,42 @@ function EventBlock({
       }}
       title={`${event.title}\n${formatRange(event)}`}
     >
+      {!segment.continuesBefore && (
+        <div data-drag-mode="start" className="absolute inset-x-0 top-0 h-1.5 cursor-ns-resize" />
+      )}
       <div className="font-medium">{event.title}</div>
       {box.showTime && <div className="opacity-70">{formatRange(event)}</div>}
+      {!segment.continuesAfter && (
+        <div data-drag-mode="end" className="absolute inset-x-0 bottom-0 h-1.5 cursor-ns-resize" />
+      )}
     </div>
   )
 }
 
+function withHoursOf(layout: CalendarLayout, base: CalendarLayout): CalendarLayout {
+  return {
+    ...layout,
+    startHour: Math.min(layout.startHour, base.startHour),
+    endHour: Math.max(layout.endHour, base.endHour),
+  }
+}
+
 function PlanCalendar({
-  plan,
+  plan: sourcePlan,
+  onEventEdit,
   ref,
 }: {
   plan: Plan
+  onEventEdit: (edit: EventEdit) => void
   ref?: Ref<HTMLDivElement>
 }) {
-  const layout = useMemo(() => buildLayout(plan.events, plan.days), [plan])
+  const { drag, startDrag } = useEventDrag(onEventEdit)
+  const baseLayout = useMemo(() => buildLayout(sourcePlan.events, sourcePlan.days), [sourcePlan])
+  const plan = useMemo(() => previewPlan(sourcePlan, drag), [sourcePlan, drag])
+  const layout = useMemo(
+    () => (drag ? withHoursOf(buildLayout(plan.events, plan.days), baseLayout) : baseLayout),
+    [drag, plan, baseLayout],
+  )
 
   if (plan.days.length === 0) {
     return (
@@ -625,7 +887,7 @@ function PlanCalendar({
   const minWidth = GUTTER_WIDTH + plan.days.length * DAY_WIDTH
 
   return (
-    <div className="h-full overflow-auto bg-white">
+    <div className={`h-full overflow-auto bg-white ${dragCursorClass(drag)}`}>
       <div ref={ref} className="bg-white" style={{ minWidth }}>
         <header className="border-b border-slate-200 px-6 py-4 text-center">
           <h2 className="text-lg font-semibold text-slate-900">{plan.title}</h2>
@@ -681,6 +943,8 @@ function PlanCalendar({
                   key={segment.key}
                   segment={segment}
                   startHour={layout.startHour}
+                  draggedId={drag?.event.id}
+                  onDragStart={startDrag}
                 />
               ))}
             </div>
@@ -738,6 +1002,10 @@ function App() {
     } catch {}
     setSource(SAMPLE_PLAN)
     setExportError(null)
+  }
+
+  const handleEventEdit = (edit: EventEdit) => {
+    setSource((current) => applyEventEdit(current, edit) ?? current)
   }
 
   const handleExport = async () => {
@@ -804,7 +1072,7 @@ function App() {
 
         <Panel id="calendar" minSize="22" className="min-w-0 overflow-hidden">
           {plan ? (
-            <PlanCalendar plan={plan} ref={calendarRef} />
+            <PlanCalendar plan={plan} onEventEdit={handleEventEdit} ref={calendarRef} />
           ) : (
             <div className="flex h-full items-center justify-center bg-white p-8 text-center text-sm text-slate-500">
               {issues.length > 0
