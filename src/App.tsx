@@ -201,7 +201,7 @@ const eventSchema = z
     }
   })
 
-function eventTimeBounds(event: PlanEvent, origin: string): { start: number; end: number } {
+function eventTimeBounds(event: PlanEvent, origin: string): Bounds {
   return {
     start: daysBetween(origin, event.date) * MINUTES_PER_DAY + event.startMinutes,
     end: daysBetween(origin, event.endDate) * MINUTES_PER_DAY + event.endMinutes,
@@ -210,9 +210,7 @@ function eventTimeBounds(event: PlanEvent, origin: string): { start: number; end
 
 function eventsOverlap(a: PlanEvent, b: PlanEvent): boolean {
   const origin = [a.date, b.date, a.endDate, b.endDate].sort()[0]!
-  const boundsA = eventTimeBounds(a, origin)
-  const boundsB = eventTimeBounds(b, origin)
-  return boundsA.start < boundsB.end && boundsB.start < boundsA.end
+  return boundsOverlap(eventTimeBounds(a, origin), eventTimeBounds(b, origin))
 }
 
 function findEventOverlapIssues(events: PlanEvent[]): Issue[] {
@@ -375,20 +373,64 @@ function eventEndOffset(event: PlanEvent): number {
   return daysBetween(event.date, event.endDate) * MINUTES_PER_DAY + event.endMinutes
 }
 
-function draggedBounds(drag: DragState): { start: number; end: number } {
-  const start = drag.event.startMinutes
-  const end = eventEndOffset(drag.event)
+type Bounds = { start: number; end: number }
 
-  if (drag.mode === 'start') {
-    return { start: Math.min(start + drag.minutes, end - SNAP_MINUTES), end }
-  }
-  if (drag.mode === 'end') {
-    const latest = Math.max(end + drag.minutes, start + SNAP_MINUTES)
-    return { start, end: Math.min(latest, start + MAX_DURATION_MINUTES) }
-  }
+function originalBounds(event: PlanEvent): Bounds {
+  return { start: event.startMinutes, end: eventEndOffset(event) }
+}
+
+function otherEventBounds(drag: DragState): Bounds[] {
+  return drag.plan.events
+    .filter((event) => event.id !== drag.event.id)
+    .map((event) => eventTimeBounds(event, drag.event.date))
+}
+
+function boundsOverlap(a: Bounds, b: Bounds): boolean {
+  return a.start < b.end && b.start < a.end
+}
+
+function resizedStart(drag: DragState, { start, end }: Bounds): Bounds {
+  const earliest = Math.max(
+    -Infinity,
+    ...otherEventBounds(drag).filter((other) => other.end <= start).map((other) => other.end),
+  )
+  return { start: Math.max(Math.min(start + drag.minutes, end - SNAP_MINUTES), earliest), end }
+}
+
+function resizedEnd(drag: DragState, { start, end }: Bounds): Bounds {
+  const latest = Math.min(
+    start + MAX_DURATION_MINUTES,
+    ...otherEventBounds(drag).filter((other) => other.start >= end).map((other) => other.start),
+  )
+  return { start, end: Math.min(Math.max(end + drag.minutes, start + SNAP_MINUTES), latest) }
+}
+
+function draggedBounds(drag: DragState): Bounds {
+  const bounds = originalBounds(drag.event)
+  if (drag.mode === 'start') return resizedStart(drag, bounds)
+  if (drag.mode === 'end') return resizedEnd(drag, bounds)
 
   const shift = drag.minutes + drag.days * MINUTES_PER_DAY
-  return { start: start + shift, end: end + shift }
+  return { start: bounds.start + shift, end: bounds.end + shift }
+}
+
+function createsOverlap(drag: DragState): boolean {
+  const before = originalBounds(drag.event)
+  const after = draggedBounds(drag)
+  return otherEventBounds(drag).some((other) => boundsOverlap(after, other) && !boundsOverlap(before, other))
+}
+
+type DragStatus = 'valid' | 'blocked'
+
+type DragView = {
+  id: string
+  mode: DragMode
+  status: DragStatus
+}
+
+function dragViewOf(drag: DragState | null): DragView | null {
+  if (!drag) return null
+  return { id: drag.event.id, mode: drag.mode, status: createsOverlap(drag) ? 'blocked' : 'valid' }
 }
 
 function toEventEdit(drag: DragState): EventEdit {
@@ -560,9 +602,10 @@ function dragModeOf(target: EventTarget): DragMode {
   return mode === 'start' || mode === 'end' ? mode : 'move'
 }
 
-function dragCursorClass(drag: DragState | null): string {
-  if (!drag) return ''
-  return drag.mode === 'move'
+function dragCursorClass(view: DragView | null): string {
+  if (!view) return ''
+  if (view.status === 'blocked') return 'cursor-not-allowed **:cursor-not-allowed'
+  return view.mode === 'move'
     ? 'cursor-grabbing **:cursor-grabbing'
     : 'cursor-ns-resize **:cursor-ns-resize'
 }
@@ -625,7 +668,7 @@ function useEventDrag(plan: Plan, handlers: DragHandlers): EventDrag {
         handlers.onClick(event)
         return
       }
-      if (!handlers.onCommit(toEventEdit(current))) setDrag(null)
+      if (createsOverlap(current) || !handlers.onCommit(toEventEdit(current))) setDrag(null)
     }
 
     window.addEventListener('pointermove', track)
@@ -870,8 +913,13 @@ function YamlEditor({
   )
 }
 
-function highlightClass(event: PlanEvent, draggedId?: string, selectedId?: string): string {
-  if (event.id === draggedId) return 'z-10 shadow-lg ring-2 ring-indigo-500'
+const DRAG_HIGHLIGHT: Record<DragStatus, string> = {
+  valid: 'z-10 shadow-lg ring-2 ring-indigo-500',
+  blocked: 'z-10 shadow-lg ring-2 ring-red-500 opacity-80',
+}
+
+function highlightClass(event: PlanEvent, dragged: DragView | null, selectedId?: string): string {
+  if (event.id === dragged?.id) return DRAG_HIGHLIGHT[dragged.status]
   if (event.id === selectedId) return 'z-10 ring-2 ring-indigo-600'
   return ''
 }
@@ -879,13 +927,13 @@ function highlightClass(event: PlanEvent, draggedId?: string, selectedId?: strin
 function EventBlock({
   segment,
   startHour,
-  draggedId,
+  dragged,
   selectedId,
   onDragStart,
 }: {
   segment: EventSegment
   startHour: number
-  draggedId?: string
+  dragged: DragView | null
   selectedId?: string
   onDragStart: (start: DragStart) => void
 }) {
@@ -897,8 +945,9 @@ function EventBlock({
     <div
       data-drag-mode="move"
       data-selected={event.id === selectedId ? 'true' : undefined}
+      data-drag-status={event.id === dragged?.id ? dragged.status : undefined}
       onPointerDown={(pointer) => onDragStart({ event, pointer })}
-      className={`absolute cursor-grab touch-none overflow-hidden border px-1 py-0.5 text-[10px] leading-[1.15] select-none ${colors.bg} ${colors.border} ${colors.text} ${highlightClass(event, draggedId, selectedId)}`}
+      className={`absolute cursor-grab touch-none overflow-hidden border px-1 py-0.5 text-[10px] leading-[1.15] select-none ${colors.bg} ${colors.border} ${colors.text} ${highlightClass(event, dragged, selectedId)}`}
       style={{
         top: box.top,
         height: box.height,
@@ -965,11 +1014,17 @@ function isOnEvent(target: EventTarget): boolean {
   return target instanceof Element && target.closest('[data-drag-mode]') !== null
 }
 
-function SelectionHint({ event }: { event: PlanEvent }) {
+function calendarHint(dragged: DragView | null, selected: PlanEvent | null): string | null {
+  if (dragged?.status === 'blocked') return 'Overlaps another activity · release to cancel'
+  if (selected) return `“${selected.title}” selected · Delete to remove · Esc to deselect`
+  return null
+}
+
+function CalendarHint({ message }: { message: string }) {
   return (
     <div className="pointer-events-none sticky bottom-0 left-0 z-40 h-0">
       <p className="absolute bottom-3 left-3 rounded-md bg-slate-900/85 px-3 py-1.5 text-xs whitespace-nowrap text-white shadow">
-        “{event.title}” selected · Delete to remove · Esc to deselect
+        {message}
       </p>
     </div>
   )
@@ -1001,6 +1056,9 @@ function PlanCalendar({
   const handleBackgroundPointerDown = (pointer: ReactPointerEvent<HTMLElement>): void => {
     if (!isOnEvent(pointer.target)) selection.clear()
   }
+
+  const dragged = dragViewOf(drag)
+  const hint = calendarHint(dragged, selection.selected)
   const baseLayout = useMemo(() => buildLayout(sourcePlan.events, sourcePlan.days), [sourcePlan])
   const plan = useMemo(() => previewPlan(sourcePlan, drag), [sourcePlan, drag])
   const layout = useMemo(
@@ -1031,7 +1089,7 @@ function PlanCalendar({
       tabIndex={-1}
       onKeyDown={selection.handleKeyDown}
       onPointerDown={handleBackgroundPointerDown}
-      className={`h-full overflow-auto bg-white outline-none ${dragCursorClass(drag)}`}
+      className={`h-full overflow-auto bg-white outline-none ${dragCursorClass(dragged)}`}
     >
       <div ref={ref} className="bg-white" style={{ minWidth }}>
         <header className="border-b border-slate-200 px-6 py-4 text-center">
@@ -1088,7 +1146,7 @@ function PlanCalendar({
                   key={segment.key}
                   segment={segment}
                   startHour={layout.startHour}
-                  draggedId={drag?.event.id}
+                  dragged={dragged}
                   selectedId={selection.selected?.id}
                   onDragStart={handleDragStart}
                 />
@@ -1097,7 +1155,7 @@ function PlanCalendar({
           ))}
         </div>
       </div>
-      {selection.selected && <SelectionHint event={selection.selected} />}
+      {hint && <CalendarHint message={hint} />}
     </div>
   )
 }
