@@ -8,13 +8,16 @@ import {
   useMemo,
   useRef,
   useState,
+  type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
   type Ref,
 } from 'react'
 import { Group, Panel, Separator } from 'react-resizable-panels'
 import {
   isMap,
+  isNode,
   isScalar,
+  isSeq,
   parseDocument,
   parse as parseYaml,
   type Pair,
@@ -433,9 +436,17 @@ function findPair(item: YAMLMap, key: string): Pair | undefined {
   return item.items.find((pair) => isScalar(pair.key) && pair.key.value === key)
 }
 
+function lineStartOf(source: string, offset: number): number {
+  return source.lastIndexOf('\n', offset - 1) + 1
+}
+
+function nextLineStart(source: string, offset: number): number {
+  const lineEnd = source.indexOf('\n', offset)
+  return lineEnd === -1 ? source.length : lineEnd + 1
+}
+
 function lineIndent(source: string, offset: number): string {
-  const lineStart = source.lastIndexOf('\n', offset - 1) + 1
-  return ' '.repeat(offset - lineStart)
+  return ' '.repeat(offset - lineStartOf(source, offset))
 }
 
 function insertDuration(
@@ -478,19 +489,57 @@ function eventChanges(source: string, item: YAMLMap, edit: EventEdit): TextChang
   return duration ? [datetime, duration] : null
 }
 
-function applyEventEdit(source: string, edit: EventEdit): string | null {
-  const document = parseDocument(source, { merge: false })
-  if (document.errors.length > 0) return null
+function applyChanges(source: string, changes: TextChange[]): string {
+  return [...changes]
+    .sort((a, b) => b.from - a.from)
+    .reduce((text, change) => text.slice(0, change.from) + change.text + text.slice(change.to), source)
+}
 
-  const item = document.getIn(['events', edit.index], true)
+function parseSourceDocument(source: string): ReturnType<typeof parseDocument> | null {
+  const document = parseDocument(source, { merge: false })
+  return document.errors.length > 0 ? null : document
+}
+
+function applyEventEdit(source: string, edit: EventEdit): string | null {
+  const item = parseSourceDocument(source)?.getIn(['events', edit.index], true)
   if (!isMap(item)) return null
 
   const changes = eventChanges(source, item, edit)
-  if (!changes) return null
+  return changes ? applyChanges(source, changes) : null
+}
 
-  return changes
-    .sort((a, b) => b.from - a.from)
-    .reduce((text, change) => text.slice(0, change.from) + change.text + text.slice(change.to), source)
+function itemDash(source: string, start: number): number {
+  let index = start - 1
+  while (index >= 0 && /\s/.test(source[index]!)) index -= 1
+  return source[index] === '-' ? index : -1
+}
+
+function itemRemoval(source: string, range: [number, number, number], itemCount: number): TextChange | null {
+  const [start, end] = range
+  const dash = itemDash(source, start)
+  if (dash === -1) return null
+
+  if (itemCount === 1) {
+    const contentEnd = source[end - 1] === '\n' ? end - 1 : end
+    return { from: dash, to: contentEnd, text: '[]' }
+  }
+
+  return { from: lineStartOf(source, dash), to: nextLineStart(source, end - 1), text: '' }
+}
+
+function removeEvent(source: string, index: number): string | null {
+  const document = parseSourceDocument(source)
+  const events = document?.get('events', true)
+  if (!document || !isSeq(events)) return null
+
+  if (events.flow) {
+    document.deleteIn(['events', index])
+    return String(document)
+  }
+
+  const item = events.items[index]
+  const change = isNode(item) && item.range ? itemRemoval(source, item.range, events.items.length) : null
+  return change ? applyChanges(source, [change]) : null
 }
 
 function previewPlan(plan: Plan, drag: DragState | null): Plan {
@@ -532,7 +581,12 @@ function hasMoved(drag: DragState): boolean {
   return drag.minutes !== 0 || drag.days !== 0
 }
 
-function useEventDrag(plan: Plan, onCommit: (edit: EventEdit) => boolean): EventDrag {
+type DragHandlers = {
+  onCommit: (edit: EventEdit) => boolean
+  onClick: (event: PlanEvent) => void
+}
+
+function useEventDrag(plan: Plan, handlers: DragHandlers): EventDrag {
   const [drag, setDrag] = useState<DragState | null>(null)
 
   const startDrag = ({ event, pointer }: DragStart): void => {
@@ -566,7 +620,12 @@ function useEventDrag(plan: Plan, onCommit: (edit: EventEdit) => boolean): Event
 
     const commit = (): void => {
       release()
-      if (!hasMoved(current) || !onCommit(toEventEdit(current))) setDrag(null)
+      if (!hasMoved(current)) {
+        setDrag(null)
+        handlers.onClick(event)
+        return
+      }
+      if (!handlers.onCommit(toEventEdit(current))) setDrag(null)
     }
 
     window.addEventListener('pointermove', track)
@@ -811,27 +870,35 @@ function YamlEditor({
   )
 }
 
+function highlightClass(event: PlanEvent, draggedId?: string, selectedId?: string): string {
+  if (event.id === draggedId) return 'z-10 shadow-lg ring-2 ring-indigo-500'
+  if (event.id === selectedId) return 'z-10 ring-2 ring-indigo-600'
+  return ''
+}
+
 function EventBlock({
   segment,
   startHour,
   draggedId,
+  selectedId,
   onDragStart,
 }: {
   segment: EventSegment
   startHour: number
   draggedId?: string
+  selectedId?: string
   onDragStart: (start: DragStart) => void
 }) {
   const { event } = segment
   const colors = PALETTE[event.color]
   const box = segmentBox(segment, startHour)
-  const dragClass = event.id === draggedId ? 'z-10 shadow-lg ring-2 ring-indigo-500' : ''
 
   return (
     <div
       data-drag-mode="move"
+      data-selected={event.id === selectedId ? 'true' : undefined}
       onPointerDown={(pointer) => onDragStart({ event, pointer })}
-      className={`absolute cursor-grab touch-none overflow-hidden border px-1 py-0.5 text-[10px] leading-[1.15] select-none ${colors.bg} ${colors.border} ${colors.text} ${dragClass}`}
+      className={`absolute cursor-grab touch-none overflow-hidden border px-1 py-0.5 text-[10px] leading-[1.15] select-none ${colors.bg} ${colors.border} ${colors.text} ${highlightClass(event, draggedId, selectedId)}`}
       style={{
         top: box.top,
         height: box.height,
@@ -861,16 +928,79 @@ function withHoursOf(layout: CalendarLayout, base: CalendarLayout): CalendarLayo
   }
 }
 
+type EventSelection = {
+  selected: PlanEvent | null
+  toggle: (event: PlanEvent) => void
+  clear: () => void
+  handleKeyDown: (keyboard: ReactKeyboardEvent<HTMLElement>) => void
+}
+
+const DELETE_KEYS = new Set(['Delete', 'Backspace'])
+
+function useEventSelection(plan: Plan, onDelete: (index: number) => boolean): EventSelection {
+  const [selectedId, setSelectedId] = useState<string | null>(null)
+  const selected = plan.events.find((event) => event.id === selectedId) ?? null
+
+  const toggle = (event: PlanEvent): void => {
+    setSelectedId((current) => (current === event.id ? null : event.id))
+  }
+
+  const clear = (): void => setSelectedId(null)
+
+  const handleKeyDown = (keyboard: ReactKeyboardEvent<HTMLElement>): void => {
+    if (!selected) return
+    if (keyboard.key === 'Escape') {
+      clear()
+      return
+    }
+    if (!DELETE_KEYS.has(keyboard.key)) return
+    keyboard.preventDefault()
+    if (onDelete(selected.index)) clear()
+  }
+
+  return { selected, toggle, clear, handleKeyDown }
+}
+
+function isOnEvent(target: EventTarget): boolean {
+  return target instanceof Element && target.closest('[data-drag-mode]') !== null
+}
+
+function SelectionHint({ event }: { event: PlanEvent }) {
+  return (
+    <div className="pointer-events-none sticky bottom-0 left-0 z-40 h-0">
+      <p className="absolute bottom-3 left-3 rounded-md bg-slate-900/85 px-3 py-1.5 text-xs whitespace-nowrap text-white shadow">
+        “{event.title}” selected · Delete to remove · Esc to deselect
+      </p>
+    </div>
+  )
+}
+
 function PlanCalendar({
   plan: sourcePlan,
   onEventEdit,
+  onEventDelete,
   ref,
 }: {
   plan: Plan
   onEventEdit: (edit: EventEdit) => boolean
+  onEventDelete: (index: number) => boolean
   ref?: Ref<HTMLDivElement>
 }) {
-  const { drag, startDrag } = useEventDrag(sourcePlan, onEventEdit)
+  const containerRef = useRef<HTMLDivElement>(null)
+  const selection = useEventSelection(sourcePlan, onEventDelete)
+  const { drag, startDrag } = useEventDrag(sourcePlan, {
+    onCommit: onEventEdit,
+    onClick: selection.toggle,
+  })
+
+  const handleDragStart = (start: DragStart): void => {
+    containerRef.current?.focus({ preventScroll: true })
+    startDrag(start)
+  }
+
+  const handleBackgroundPointerDown = (pointer: ReactPointerEvent<HTMLElement>): void => {
+    if (!isOnEvent(pointer.target)) selection.clear()
+  }
   const baseLayout = useMemo(() => buildLayout(sourcePlan.events, sourcePlan.days), [sourcePlan])
   const plan = useMemo(() => previewPlan(sourcePlan, drag), [sourcePlan, drag])
   const layout = useMemo(
@@ -896,7 +1026,13 @@ function PlanCalendar({
   const minWidth = GUTTER_WIDTH + plan.days.length * DAY_WIDTH
 
   return (
-    <div className={`h-full overflow-auto bg-white ${dragCursorClass(drag)}`}>
+    <div
+      ref={containerRef}
+      tabIndex={-1}
+      onKeyDown={selection.handleKeyDown}
+      onPointerDown={handleBackgroundPointerDown}
+      className={`h-full overflow-auto bg-white outline-none ${dragCursorClass(drag)}`}
+    >
       <div ref={ref} className="bg-white" style={{ minWidth }}>
         <header className="border-b border-slate-200 px-6 py-4 text-center">
           <h2 className="text-lg font-semibold text-slate-900">{plan.title}</h2>
@@ -953,13 +1089,15 @@ function PlanCalendar({
                   segment={segment}
                   startHour={layout.startHour}
                   draggedId={drag?.event.id}
-                  onDragStart={startDrag}
+                  selectedId={selection.selected?.id}
+                  onDragStart={handleDragStart}
                 />
               ))}
             </div>
           ))}
         </div>
       </div>
+      {selection.selected && <SelectionHint event={selection.selected} />}
     </div>
   )
 }
@@ -1013,12 +1151,15 @@ function App() {
     setExportError(null)
   }
 
-  const handleEventEdit = (edit: EventEdit): boolean => {
-    const next = applyEventEdit(source, edit)
+  const applySourceChange = (next: string | null): boolean => {
     if (next === null || next === source) return false
     setSource(next)
     return true
   }
+
+  const handleEventEdit = (edit: EventEdit): boolean => applySourceChange(applyEventEdit(source, edit))
+
+  const handleEventDelete = (index: number): boolean => applySourceChange(removeEvent(source, index))
 
   const handleExport = async () => {
     if (!plan || !calendarRef.current) return
@@ -1084,7 +1225,12 @@ function App() {
 
         <Panel id="calendar" minSize="22" className="min-w-0 overflow-hidden">
           {plan ? (
-            <PlanCalendar plan={plan} onEventEdit={handleEventEdit} ref={calendarRef} />
+            <PlanCalendar
+              plan={plan}
+              onEventEdit={handleEventEdit}
+              onEventDelete={handleEventDelete}
+              ref={calendarRef}
+            />
           ) : (
             <div className="flex h-full items-center justify-center bg-white p-8 text-center text-sm text-slate-500">
               {issues.length > 0
