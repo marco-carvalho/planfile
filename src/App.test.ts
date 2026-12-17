@@ -106,6 +106,22 @@ describe('issues', () => {
     await expect.element(button('Download image')).toBeDisabled()
   })
 
+  test('tells an impossible datetime apart from a malformed one', async () => {
+    await openPlan(`title: Dates
+events:
+  - { title: "Leap", datetime: "2026-02-30 10:00" }
+  - { title: "Midnight", datetime: "2026-01-05 24:00" }
+  - { title: "Soon", datetime: "next week" }
+`)
+
+    await expect.element(page.getByText('3 issues')).toBeVisible()
+    await expect.element(page.getByText('event #1 ("datetime"): invalid datetime.')).toBeVisible()
+    await expect.element(page.getByText('event #2 ("datetime"): invalid datetime.')).toBeVisible()
+    await expect
+      .element(page.getByText('event #3 ("datetime"): must use the YYYY-MM-DD HH:MM format.'))
+      .toBeVisible()
+  })
+
   test('lists every invalid event and still shows the valid ones', async () => {
     await openPlan(`title: Partial
 events:

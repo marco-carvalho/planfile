@@ -52,7 +52,7 @@ export type Issue = {
 
 export type Bounds = { start: number; end: number }
 
-const DATETIME_PATTERN = /^(\d{4}-\d{2}-\d{2})[ tT](\d{1,2}):([0-5]\d)$/
+const DATETIME_PATTERN = /^(\d{4}-\d{2}-\d{2})[ tT](\d{1,2}):(\d{2})$/
 
 const textSchema = z
   .union([z.string(), z.number().finite()], { error: 'is required' })
@@ -61,28 +61,31 @@ const textSchema = z
 
 const isoDateSchema = z.iso.date()
 
-const momentSchema = z.union([
-  z.date().transform(
-    (value): Moment => ({
-      date: toIsoDate(value),
-      minutes: value.getUTCHours() * 60 + value.getUTCMinutes(),
-    }),
-  ),
-  z.string().trim().transform((value, ctx): Moment => {
-    const match = DATETIME_PATTERN.exec(value)
-    if (!match) {
-      ctx.addIssue({ code: 'custom', message: 'invalid datetime' })
-      return z.NEVER
-    }
-    const date = isoDateSchema.safeParse(match[1])
-    const hours = Number(match[2])
-    if (!date.success || hours > 23) {
-      ctx.addIssue({ code: 'custom', message: 'invalid datetime' })
-      return z.NEVER
-    }
-    return { date: date.data, minutes: hours * 60 + Number(match[3]) }
-  }),
-], { error: 'must use the YYYY-MM-DD HH:MM format' })
+const DATETIME_FORMAT_ERROR = 'must use the YYYY-MM-DD HH:MM format'
+
+function momentFromDate(value: Date): Moment {
+  return { date: toIsoDate(value), minutes: value.getUTCHours() * 60 + value.getUTCMinutes() }
+}
+
+function momentFromText(text: string, ctx: z.RefinementCtx): Moment {
+  const match = DATETIME_PATTERN.exec(text.trim())
+  if (!match) {
+    ctx.addIssue({ code: 'custom', message: DATETIME_FORMAT_ERROR })
+    return z.NEVER
+  }
+  const date = isoDateSchema.safeParse(match[1])
+  const hours = Number(match[2])
+  const minutes = Number(match[3])
+  if (!date.success || hours > 23 || minutes > 59) {
+    ctx.addIssue({ code: 'custom', message: 'invalid datetime' })
+    return z.NEVER
+  }
+  return { date: date.data, minutes: hours * 60 + minutes }
+}
+
+const momentSchema = z
+  .union([z.date(), z.string()], { error: DATETIME_FORMAT_ERROR })
+  .transform((value, ctx): Moment => (value instanceof Date ? momentFromDate(value) : momentFromText(value, ctx)))
 
 const DURATION_ERROR = 'must be a number of minutes, such as 90'
 

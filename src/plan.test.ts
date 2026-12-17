@@ -101,13 +101,35 @@ describe('parsePlan', () => {
       'event #2 ("title"): is required.',
       'event #3 ("title"): is required.',
       'event #4 ("datetime"): must use the YYYY-MM-DD HH:MM format.',
-      'event #5 ("datetime"): must use the YYYY-MM-DD HH:MM format.',
-      'event #6 ("datetime"): must use the YYYY-MM-DD HH:MM format.',
+      'event #5 ("datetime"): invalid datetime.',
+      'event #6 ("datetime"): invalid datetime.',
       'event #7 ("datetime"): must use the YYYY-MM-DD HH:MM format.',
       'event #8 ("duration"): must be a number of minutes, such as 90.',
       'event #9 ("duration"): must be a number of minutes, such as 90.',
       'event #10 ("duration"): must be a number of minutes, such as 90.',
     ])
+  })
+
+  test.each([
+    { datetime: '"2026-02-30 10:00"', message: 'invalid datetime' },
+    { datetime: '"2026-13-01 10:00"', message: 'invalid datetime' },
+    { datetime: '"2026-01-05 24:00"', message: 'invalid datetime' },
+    { datetime: '"2026-01-05 10:60"', message: 'invalid datetime' },
+    { datetime: '"2026-1-5 10:00"', message: 'must use the YYYY-MM-DD HH:MM format' },
+    { datetime: '"2026-01-05 10:00:00"', message: 'must use the YYYY-MM-DD HH:MM format' },
+    { datetime: '"2026-01-05 1000"', message: 'must use the YYYY-MM-DD HH:MM format' },
+    { datetime: '"tomorrow"', message: 'must use the YYYY-MM-DD HH:MM format' },
+    { datetime: 'true', message: 'must use the YYYY-MM-DD HH:MM format' },
+  ])('reports $datetime as "$message"', ({ datetime, message }) => {
+    expect(messages(`events:\n  - { title: A, datetime: ${datetime} }\n`)).toEqual([
+      `event #1 ("datetime"): ${message}.`,
+    ])
+  })
+
+  test('accepts a datetime surrounded by spaces and a single-digit hour', () => {
+    const plan = planOf('events:\n  - { title: A, datetime: "  2026-01-05 9:05  " }\n')
+
+    expect(plan.events).toEqual([expect.objectContaining({ date: '2026-01-05', startMinutes: 545 })])
   })
 
   test('reads YAML 1.1 timestamps as datetimes', () => {
