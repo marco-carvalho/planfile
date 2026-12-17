@@ -1,4 +1,5 @@
 import { readFile, stat } from 'node:fs/promises'
+import { Readable } from 'node:stream'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { version } from '../../package.json'
 import { parsePlan } from '../plan.ts'
@@ -268,5 +269,15 @@ describe('usage', () => {
     expect(await runCli(['check', directory], '')).toEqual(
       usage(`cannot read ${directory}: illegal operation on a directory`),
     )
+  })
+
+  test('reports standard input it cannot read', async () => {
+    const stdin = new Readable({
+      read() {
+        this.destroy(new Error('stream closed'))
+      },
+    })
+
+    expect(await runCli(['check', '-'], stdin)).toEqual(usage('cannot read <stdin>: stream closed'))
   })
 })

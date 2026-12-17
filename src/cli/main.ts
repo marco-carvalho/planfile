@@ -1,7 +1,7 @@
 import { readFile, writeFile } from 'node:fs/promises'
 import { extname } from 'node:path'
 import { text } from 'node:stream/consumers'
-import { parseArgs } from 'node:util'
+import { getSystemErrorMap, parseArgs } from 'node:util'
 import { version } from '../../package.json'
 import { parsePlan, planSummary, type Issue, type Plan } from '../plan.ts'
 import { HELP } from './help.ts'
@@ -64,8 +64,8 @@ function parseInvocation(args: string[]): Invocation {
   return { kind: 'command', command, file, output: values.output }
 }
 
-function systemReason(error: Error): string {
-  return error.message.replace(/^[A-Z]+: /, '').replace(/, \w+ '.*'$/, '')
+function systemReason(error: NodeJS.ErrnoException): string {
+  return getSystemErrorMap().get(error.errno ?? 0)?.[1] ?? error.message
 }
 
 function readSource(file: string, stdin: NodeJS.ReadableStream): Promise<string> {

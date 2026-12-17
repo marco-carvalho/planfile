@@ -22,12 +22,13 @@ events:
     color: yellow
 `
 
-export async function runCli(args: string[], stdin: string): Promise<CliResult> {
+export async function runCli(args: string[], stdin: string | Readable): Promise<CliResult> {
   const stdout = new PassThrough()
   const stderr = new PassThrough()
   const stdoutText = text(stdout)
   const stderrText = text(stderr)
-  const code = await main(args, { stdin: Readable.from([stdin]), stdout, stderr })
+  const input = typeof stdin === 'string' ? Readable.from([stdin]) : stdin
+  const code = await main(args, { stdin: input, stdout, stderr })
   stdout.end()
   stderr.end()
   return { code, stdout: await stdoutText, stderr: await stderrText }
