@@ -217,18 +217,34 @@ describe('render', () => {
     expect(await exists(output)).toBe(false)
   })
 
-  test('without -o writes a PNG named like the site download in the current directory', async () => {
-    const file = await workspace.write('plan.yaml', SMALL_PLAN)
+  test('without -o writes a PNG next to the plan with the same name', async () => {
+    const file = await workspace.write('peru.yaml', SMALL_PLAN)
+    const output = workspace.path('peru.png')
+
+    expect(await runCli(['render', file], '')).toEqual({ code: 0, stdout: `${output}\n`, stderr: '' })
+    const png = await readFile(output)
+    expect([...png.subarray(0, 4)]).toEqual([0x89, 0x50, 0x4e, 0x47])
+  })
+
+  test('without -o names the PNG after the plan title when reading standard input', async () => {
     const cwd = process.cwd()
     process.chdir(workspace.path(''))
 
     try {
-      expect(await runCli(['render', file], '')).toEqual({ code: 0, stdout: 'lima-weekend.png\n', stderr: '' })
+      expect(await runCli(['render', '-'], SMALL_PLAN)).toEqual({ code: 0, stdout: 'lima-weekend.png\n', stderr: '' })
     } finally {
       process.chdir(cwd)
     }
-    const png = await readFile(workspace.path('lima-weekend.png'))
-    expect([...png.subarray(0, 4)]).toEqual([0x89, 0x50, 0x4e, 0x47])
+    expect(await exists(workspace.path('lima-weekend.png'))).toBe(true)
+  })
+
+  test('without -o refuses to overwrite a plan that already ends in .png', async () => {
+    const file = await workspace.write('trip.png', SMALL_PLAN)
+
+    expect(await runCli(['render', file], '')).toEqual(
+      usage(`"render" would overwrite ${file}; pass -o <out.svg|out.png>`),
+    )
+    expect(await readFile(file, 'utf8')).toBe(SMALL_PLAN)
   })
 
   test.each(['trip.pdf', 'trip', 'trip.svg.txt'])('refuses the output %s before reading the plan', async (output) => {

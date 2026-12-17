@@ -25,8 +25,10 @@ Commands:
   render <file> [-o <out.svg|out.png>]
       Draw the calendar like the site's "Download image". The format comes from
       the extension of -o: .svg is vector, .png is rasterized at 2x. Without -o it
-      writes a PNG in the current directory named after the plan title, the same
-      name the site's "Download image" uses, and prints that name.
+      writes a PNG next to the plan with the same name (trip.yaml becomes
+      trip.png) and prints its path; when the plan comes from standard input, the
+      PNG goes to the current directory, named after the plan title like the site's
+      "Download image".
 
   ics and render write nothing and exit 1 when the plan has issues (printed like
   check does, but on standard error) or has no events.

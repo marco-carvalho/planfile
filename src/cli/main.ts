@@ -1,5 +1,5 @@
 import { readFile, writeFile } from 'node:fs/promises'
-import { extname } from 'node:path'
+import { extname, join, parse, resolve } from 'node:path'
 import { text } from 'node:stream/consumers'
 import { getSystemErrorMap, parseArgs } from 'node:util'
 import { version } from '../../package.json'
@@ -131,11 +131,19 @@ function rendererFor(output: string): Renderer {
   return renderer
 }
 
+function defaultOutput(file: string, plan: Plan): string {
+  if (file === STDIN_FILE) return planFileName(plan)
+  const { dir, name } = parse(file)
+  const output = join(dir, `${name}.png`)
+  if (resolve(output) === resolve(file)) throw new Error(`"render" would overwrite ${file}; pass -o <out.svg|out.png>`)
+  return output
+}
+
 const render: Command = async (invocation, streams) => {
   if (invocation.output !== undefined) rendererFor(invocation.output)
   const plan = await exportablePlan(invocation, streams)
   if (!plan) return EXIT_PLAN_ISSUES
-  const output = invocation.output ?? planFileName(plan)
+  const output = invocation.output ?? defaultOutput(invocation.file, plan)
   await writeOutput(output, await rendererFor(output)(plan))
   if (invocation.output === undefined) streams.stdout.write(`${output}\n`)
   return EXIT_SUCCESS
