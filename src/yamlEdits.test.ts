@@ -73,17 +73,49 @@ describe('applyEventEdit', () => {
 
 describe('removeEvent', () => {
   test.each([
-    { style: 'flow', item: '{ title: A, datetime: "2026-01-05 08:00" }' },
-    { style: 'block', item: 'title: A\n    datetime: 2026-01-05 08:00 # booked' },
-  ])('leaves an empty list when the only $style event goes', ({ item }) => {
+    { shape: 'flow', item: '{ title: A, datetime: "2026-01-05 08:00" }' },
+    { shape: 'block', item: 'title: A\n    datetime: 2026-01-05 08:00 # booked' },
+    { shape: 'anchored', item: '&a { title: A, datetime: "2026-01-05 08:00" }' },
+    { shape: 'commented', item: '# first\n    title: A\n    datetime: 2026-01-05 08:00' },
+  ])('leaves an empty list when the only $shape event goes', ({ item }) => {
     expect(removeEvent(`title: Solo\nevents:\n  - ${item}\n`, 0)).toBe('title: Solo\nevents:\n  []\n')
+  })
+
+  const before = 'title: Mixed # plan\n\nevents:\n  # morning\n  - { title: A, datetime: "2026-01-05 08:00" }\n'
+  const after = '  - title: C\n    datetime: 2026-01-05 18:00 # booked\n\nnotes: keep me\n'
+
+  test.each([
+    { shape: 'a one-line event', item: '  - { title: B, datetime: "2026-01-05 10:00" }\n' },
+    { shape: 'a one-line anchored event', item: '  - &b { title: B, datetime: "2026-01-05 10:00" }\n' },
+    { shape: 'a tagged and anchored event', item: '  - !!map &b { title: B, datetime: "2026-01-05 10:00" }\n' },
+    { shape: 'a multi-line anchored event', item: '  - &b\n    title: B\n    datetime: 2026-01-05 10:00\n' },
+    {
+      shape: 'a flow event after a comment on its dash line',
+      item: '  - # note\n    { title: B, datetime: "2026-01-05 10:00" }\n',
+    },
+    {
+      shape: 'a block event after a comment on its dash line',
+      item: '  - # note\n    title: B\n    datetime: 2026-01-05 10:00 # booked\n',
+    },
+    {
+      shape: 'an anchored event with a comment on its dash line',
+      item: '  - &b # note\n    title: B\n    datetime: 2026-01-05 10:00\n',
+    },
+  ])('removes $shape and keeps the rest of the document byte for byte', ({ item }) => {
+    expect(removeEvent(`${before}${item}${after}`, 1)).toBe(`${before}${after}`)
   })
 
   test('removes the last line of a file without a trailing newline', () => {
     const source =
-      'events:\n  - { title: A, datetime: "2026-01-05 08:00" }\n  - { title: B, datetime: "2026-01-05 10:00" }'
+      'events:\n  - { title: A, datetime: "2026-01-05 08:00" }\n  - &b { title: B, datetime: "2026-01-05 10:00" }'
 
     expect(removeEvent(source, 1)).toBe('events:\n  - { title: A, datetime: "2026-01-05 08:00" }\n')
+  })
+
+  test('finds the right event when comments sit between and after the items', () => {
+    const source = 'events:\n  - &a { title: A, datetime: "2026-01-05 08:00" }\n# lunch\n  - # note\n    title: B\n    datetime: 2026-01-05 12:00\n  # end\n'
+
+    expect(removeEvent(source, 1)).toBe('events:\n  - &a { title: A, datetime: "2026-01-05 08:00" }\n# lunch\n  # end\n')
   })
 
   test('rewrites a flow sequence without the event', () => {
@@ -94,20 +126,48 @@ describe('removeEvent', () => {
   })
 
   test.each([
+    {
+      name: 'an alias inside the event itself',
+      index: 0,
+      source: 'events:\n  - { title: &t A, datetime: "2026-01-05 08:00", label: *t }\n  - { title: B, datetime: "2026-01-05 10:00" }\n',
+      expected: 'events:\n  - { title: B, datetime: "2026-01-05 10:00" }\n',
+    },
+    {
+      name: 'an alias to another event',
+      index: 1,
+      source: 'events:\n  - &a { title: A, datetime: "2026-01-05 08:00" }\n  - &b { title: B, datetime: "2026-01-05 10:00" }\nfavorite: *a\n',
+      expected: 'events:\n  - &a { title: A, datetime: "2026-01-05 08:00" }\nfavorite: *a\n',
+    },
+    {
+      name: 'an alias to a later anchor with the same name',
+      index: 0,
+      source: 'events:\n  - &x { title: A, datetime: "2026-01-05 08:00" }\n  - &x { title: B, datetime: "2026-01-05 10:00" }\nfavorite: *x\n',
+      expected: 'events:\n  - &x { title: B, datetime: "2026-01-05 10:00" }\nfavorite: *x\n',
+    },
+  ])('removes an event despite $name', ({ source, index, expected }) => {
+    expect(removeEvent(source, index)).toBe(expected)
+  })
+
+  test.each([
     { name: 'invalid YAML', source: 'events: [', index: 0 },
     { name: 'events that are not a list', source: 'events: 5', index: 0 },
     { name: 'a missing event', source: 'events:\n  - { title: A, datetime: "2026-01-05 08:00" }\n', index: 1 },
     {
-      name: 'an anchored event',
-      source: 'events:\n  - &a { title: A, datetime: "2026-01-05 08:00" }\n  - { title: B, datetime: "2026-01-05 10:00" }\n',
+      name: 'an anchored event used by an alias elsewhere',
+      source: 'events:\n  - &a { title: A, datetime: "2026-01-05 08:00" }\n  - { title: B, datetime: "2026-01-05 10:00" }\nfavorite: *a\n',
       index: 0,
     },
     {
-      name: 'an event after a comment on its dash line',
-      source: 'events:\n  - # first\n    title: A\n    datetime: 2026-01-05 08:00\n  - { title: B, datetime: "2026-01-05 10:00" }\n',
+      name: 'an event whose title is used by an alias in another event',
+      source: 'events:\n  - { title: &t A, datetime: "2026-01-05 08:00" }\n  - { title: *t, datetime: "2026-01-05 10:00" }\n',
       index: 0,
     },
-  ])('gives up on $name', ({ source, index }) => {
+    {
+      name: 'an anchored event of a flow sequence used by an alias elsewhere',
+      source: 'events: [ &a { title: A, datetime: "2026-01-05 08:00" }, { title: B, datetime: "2026-01-05 10:00" } ]\nfavorite: *a\n',
+      index: 0,
+    },
+  ])('keeps $name', ({ source, index }) => {
     expect(removeEvent(source, index)).toBeNull()
   })
 })

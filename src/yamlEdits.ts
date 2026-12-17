@@ -4,6 +4,10 @@ import {
   isScalar,
   isSeq,
   parseDocument,
+  visit,
+  type Alias,
+  type CST,
+  type Node,
   type Pair,
   type Scalar,
   type YAMLMap,
@@ -98,8 +102,12 @@ function applyChanges(source: string, changes: TextChange[]): string {
     .reduce((text, change) => text.slice(0, change.from) + change.text + text.slice(change.to), source)
 }
 
-function parseSourceDocument(source: string): ReturnType<typeof parseDocument> | null {
-  const document = parseDocument(source, { merge: false })
+type ParsedDocument = ReturnType<typeof parseDocument>
+
+type ItemSpan = { dash: number; end: number }
+
+function parseSourceDocument(source: string): ParsedDocument | null {
+  const document = parseDocument(source, { merge: false, keepSourceTokens: true })
   return document.errors.length > 0 ? null : document
 }
 
@@ -111,17 +119,38 @@ export function applyEventEdit(source: string, edit: EventEdit): string | null {
   return changes ? applyChanges(source, changes) : null
 }
 
-function itemDash(source: string, start: number): number {
-  let index = start - 1
-  while (index >= 0 && /\s/.test(source[index]!)) index -= 1
-  return source[index] === '-' ? index : -1
+function nodesOf(root: Node): Set<unknown> {
+  const nodes = new Set<unknown>()
+  visit(root, {
+    Node: (_, node) => {
+      nodes.add(node)
+    },
+  })
+  return nodes
 }
 
-function itemRemoval(source: string, range: [number, number, number], itemCount: number): TextChange | null {
-  const [start, end] = range
-  const dash = itemDash(source, start)
-  if (dash === -1) return null
+function aliasesOf(document: ParsedDocument): Alias[] {
+  const aliases: Alias[] = []
+  visit(document, {
+    Alias: (_, alias) => {
+      aliases.push(alias)
+    },
+  })
+  return aliases
+}
 
+function isReferencedElsewhere(document: ParsedDocument, item: Node): boolean {
+  const inside = nodesOf(item)
+  return aliasesOf(document).some((alias) => !inside.has(alias) && inside.has(alias.resolve(document)))
+}
+
+function itemDashes(sequence: CST.BlockSequence): number[] {
+  return sequence.items.flatMap(({ start }) =>
+    start.filter((token) => token.type === 'seq-item-ind').map((token) => token.offset),
+  )
+}
+
+function itemRemoval(source: string, { dash, end }: ItemSpan, itemCount: number): TextChange {
   if (itemCount === 1) {
     const contentEnd = source[end - 1] === '\n' ? end - 1 : end
     return { from: dash, to: contentEnd, text: '[]' }
@@ -135,12 +164,15 @@ export function removeEvent(source: string, index: number): string | null {
   const events = document?.get('events', true)
   if (!document || !isSeq(events)) return null
 
-  if (events.flow) {
+  const item = events.items[index]
+  if (!isNode(item) || isReferencedElsewhere(document, item)) return null
+
+  const sequence = events.srcToken
+  if (sequence?.type !== 'block-seq') {
     document.deleteIn(['events', index])
     return String(document)
   }
 
-  const item = events.items[index]
-  const change = isNode(item) ? itemRemoval(source, item.range!, events.items.length) : null
-  return change ? applyChanges(source, [change]) : null
+  const span = { dash: itemDashes(sequence)[index]!, end: item.range![1] }
+  return applyChanges(source, [itemRemoval(source, span, events.items.length)])
 }

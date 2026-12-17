@@ -111,19 +111,55 @@ test('deleting the only event leaves an empty list', async () => {
   await expect.element(page.getByText('No events with a valid date yet.', { exact: false })).toBeVisible()
 })
 
-test('an event whose YAML item cannot be removed stays selected', async () => {
-  const source = `title: Anchored
+describe('with anchors and comments in the YAML', () => {
+  const ANCHORED = `title: Anchored
 
 events:
   - &lunch { title: "Lunch", datetime: "2026-01-05 12:00" }
-  - { title: "Dinner", datetime: "2026-01-05 19:00" }
+  - # booked weeks ago
+    title: Dinner
+    datetime: 2026-01-05 19:00
+  - { title: "Walk", datetime: "2026-01-05 21:00" }
 `
-  await openPlan(source)
 
-  await userEvent.click(eventBlock('Lunch'))
-  await expect.poll(selectedState('Lunch')).toBe('true')
-  await userEvent.keyboard('{Delete}')
+  test('Delete removes a one-line anchored event', async () => {
+    await openPlan(ANCHORED)
 
-  expect(eventBlock('Lunch').dataset.selected).toBe('true')
-  expect(editorText()).toContain('- &lunch { title: "Lunch", datetime: "2026-01-05 12:00" }')
+    await userEvent.click(eventBlock('Lunch'))
+    await expect.poll(selectedState('Lunch')).toBe('true')
+    await userEvent.keyboard('{Delete}')
+
+    await expect.poll(() => eventBlocks('Lunch')).toHaveLength(0)
+    expect(editorText()).not.toContain('&lunch')
+    expect(editorText()).toContain('events:  - # booked weeks ago    title: Dinner')
+    expect(eventBlocks('Dinner')).toHaveLength(1)
+  })
+
+  test('Backspace removes a multi-line event with a comment after its dash', async () => {
+    await openPlan(ANCHORED)
+
+    await userEvent.click(eventBlock('Dinner'))
+    await expect.poll(selectedState('Dinner')).toBe('true')
+    await userEvent.keyboard('{Backspace}')
+
+    await expect.poll(() => eventBlocks('Dinner')).toHaveLength(0)
+    expect(editorText()).not.toContain('booked weeks ago')
+    expect(editorText()).toContain(
+      '- &lunch { title: "Lunch", datetime: "2026-01-05 12:00" }  - { title: "Walk", datetime: "2026-01-05 21:00" }',
+    )
+  })
+
+  test('an anchored event used by an alias elsewhere stays selected and the plan keeps working', async () => {
+    await openPlan(`${ANCHORED}favorite: *lunch\n`)
+
+    await userEvent.click(eventBlock('Lunch'))
+    await expect.poll(selectedState('Lunch')).toBe('true')
+    await userEvent.keyboard('{Delete}')
+
+    expect(eventBlock('Lunch').dataset.selected).toBe('true')
+    expect(editorText()).toContain('- &lunch { title: "Lunch", datetime: "2026-01-05 12:00" }')
+    expect(editorText()).toContain('favorite: *lunch')
+    await expect.element(page.getByText('3 events · 1 day')).toBeVisible()
+    await expect.element(page.getByText(/^\d+ issues?$/)).not.toBeInTheDocument()
+  })
 })
