@@ -1,20 +1,12 @@
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
 import { Group, Panel, Separator } from 'react-resizable-panels'
 import { downloadPlanImage, planFileName } from './exportImage.ts'
-import { MAX_SOURCE_LENGTH, parsePlan, type Plan } from './plan.ts'
+import { MAX_SOURCE_LENGTH, parsePlan, planSummary } from './plan.ts'
 import { PlanCalendar } from './PlanCalendar.tsx'
 import { YamlEditor } from './YamlEditor.tsx'
 import { applyEventEdit, removeEvent, type EventEdit } from './yamlEdits.ts'
 
 const STORAGE_KEY = 'planfile:source:v4'
-
-function planSummary(plan: Plan | null): string {
-  const eventCount = plan?.events.length ?? 0
-  const eventLabel = eventCount === 1 ? '1 event' : `${eventCount} events`
-  const dayCount = plan?.days.length ?? 0
-  if (dayCount === 0) return eventLabel
-  return `${eventLabel} · ${dayCount} ${dayCount === 1 ? 'day' : 'days'}`
-}
 
 function loadInitialSource(): string {
   try {

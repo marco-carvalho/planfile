@@ -1,9 +1,6 @@
 import type { DragStart, DragStatus, DragView } from './eventDrag.ts'
-import { segmentBox, type EventSegment } from './layout.ts'
+import { BLOCK_INSET_X, BLOCK_TRIM_X, segmentBox, type EventSegment } from './layout.ts'
 import { formatRange, PALETTE, type PlanEvent } from './plan.ts'
-
-const BLOCK_INSET_X = 1
-const BLOCK_TRIM_X = 3
 
 const DRAG_HIGHLIGHT: Record<DragStatus, string> = {
   valid: 'z-10 shadow-lg ring-2 ring-indigo-500',

@@ -2,17 +2,19 @@ import { useMemo, useRef, type PointerEvent as ReactPointerEvent, type Ref } fro
 import { EventBlock } from './EventBlock.tsx'
 import { dragViewOf, previewPlan, useEventDrag, type DragStart, type DragView } from './eventDrag.ts'
 import { useEventSelection } from './eventSelection.ts'
-import { buildLayout, DAY_WIDTH, GUTTER_WIDTH, HOUR_HEIGHT, withHoursOf } from './layout.ts'
+import {
+  buildLayout,
+  calendarWidth,
+  DAY_WIDTH,
+  GUTTER_WIDTH,
+  HOUR_HEIGHT,
+  hourLabel,
+  hourRows,
+  withHoursOf,
+} from './layout.ts'
 import type { Plan, PlanEvent } from './plan.ts'
-import { dateFromIso, formatMinutes } from './time.ts'
+import { formatDayLabel } from './time.ts'
 import type { EventEdit } from './yamlEdits.ts'
-
-const DAY_FORMATTER = new Intl.DateTimeFormat('en-US', {
-  weekday: 'short',
-  month: 'short',
-  day: 'numeric',
-  timeZone: 'UTC',
-})
 
 function dragCursorClass(view: DragView | null): string {
   if (!view) return ''
@@ -88,12 +90,9 @@ export function PlanCalendar({
     )
   }
 
-  const hours = Array.from(
-    { length: Math.max(layout.endHour - layout.startHour, 1) },
-    (_, index) => layout.startHour + index,
-  )
+  const hours = hourRows(layout)
   const gridHeight = hours.length * HOUR_HEIGHT
-  const minWidth = GUTTER_WIDTH + plan.days.length * DAY_WIDTH
+  const minWidth = calendarWidth(plan.days.length)
 
   return (
     <div
@@ -121,7 +120,7 @@ export function PlanCalendar({
               key={`head-${date}`}
               className="sticky top-0 z-20 border-r border-b border-slate-200 bg-slate-50 px-2 py-1.5 text-center text-xs font-semibold text-slate-600"
             >
-              {DAY_FORMATTER.format(dateFromIso(date))}
+              {formatDayLabel(date)}
             </div>
           ))}
 
@@ -135,7 +134,7 @@ export function PlanCalendar({
                 className="absolute right-2 -translate-y-1/2 text-[10px] font-medium text-slate-400"
                 style={{ top: index * HOUR_HEIGHT }}
               >
-                {index === 0 ? '' : formatMinutes(hour * 60)}
+                {hourLabel(hour, index)}
               </div>
             ))}
           </div>

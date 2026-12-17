@@ -1,5 +1,5 @@
 import type { PlanEvent } from './plan.ts'
-import { daysBetween, MINUTES_PER_DAY } from './time.ts'
+import { daysBetween, formatMinutes, MINUTES_PER_DAY } from './time.ts'
 
 export const HOUR_HEIGHT = 46
 export const GUTTER_WIDTH = 58
@@ -132,11 +132,28 @@ export function buildLayout(events: PlanEvent[], days: string[]): CalendarLayout
   return { days: layoutDays, ...visibleHours(layoutDays) }
 }
 
+export function calendarWidth(dayCount: number): number {
+  return GUTTER_WIDTH + dayCount * DAY_WIDTH
+}
+
+export function hourRows(layout: CalendarLayout): number[] {
+  return Array.from(
+    { length: Math.max(layout.endHour - layout.startHour, 1) },
+    (_, index) => layout.startHour + index,
+  )
+}
+
+export function hourLabel(hour: number, index: number): string {
+  return index === 0 ? '' : formatMinutes(hour * 60)
+}
+
+export const BLOCK_INSET_X = 1
+export const BLOCK_TRIM_X = 3
 const BLOCK_GAP = 2
 const BLOCK_MIN_HEIGHT = 14
 const BLOCK_RADIUS = 6
 
-type SegmentBox = {
+export type SegmentBox = {
   top: number
   height: number
   leftRatio: number

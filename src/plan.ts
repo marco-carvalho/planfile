@@ -100,6 +100,14 @@ const documentSchema = z.object({
   events: z.array(z.unknown()),
 })
 
+export function planSummary(plan: Plan | null): string {
+  const eventCount = plan?.events.length ?? 0
+  const eventLabel = eventCount === 1 ? '1 event' : `${eventCount} events`
+  const dayCount = plan?.days.length ?? 0
+  if (dayCount === 0) return eventLabel
+  return `${eventLabel} · ${dayCount} ${dayCount === 1 ? 'day' : 'days'}`
+}
+
 function softText(value: unknown): string | undefined {
   const parsed = textSchema.safeParse(value)
   return parsed.success ? parsed.data : undefined

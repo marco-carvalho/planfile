@@ -29,6 +29,17 @@ export function formatMinutes(minutes: number): string {
   return `${String(hours).padStart(2, '0')}:${String(mins).padStart(2, '0')}`
 }
 
+const DAY_FORMATTER = new Intl.DateTimeFormat('en-US', {
+  weekday: 'short',
+  month: 'short',
+  day: 'numeric',
+  timeZone: 'UTC',
+})
+
+export function formatDayLabel(iso: string): string {
+  return DAY_FORMATTER.format(dateFromIso(iso))
+}
+
 export function formatMoment(moment: Moment): string {
   return `${moment.date} ${formatMinutes(moment.minutes)}`
 }
