@@ -22,9 +22,11 @@ Commands:
       the event title and its start, so re-importing an unchanged plan updates the
       same events. Writes to standard output unless -o is given.
 
-  render <file> -o <out.svg|out.png>
+  render <file> [-o <out.svg|out.png>]
       Draw the calendar like the site's "Download image". The format comes from
-      the extension of -o: .svg is vector, .png is rasterized at 2x.
+      the extension of -o: .svg is vector, .png is rasterized at 2x. Without -o it
+      writes a PNG in the current directory named after the plan title, the same
+      name the site's "Download image" uses, and prints that name.
 
   ics and render write nothing and exit 1 when the plan has issues (printed like
   check does, but on standard error) or has no events.
@@ -56,5 +58,6 @@ Exit codes:
 Examples:
   ${RUN} check trip.yaml
   ${RUN} ics trip.yaml -o trip.ics
-  cat trip.yaml | ${RUN} render - -o trip.png
+  ${RUN} render trip.yaml
+  cat trip.yaml | ${RUN} render - -o trip.svg
 `

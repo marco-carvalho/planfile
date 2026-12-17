@@ -3,7 +3,7 @@ import { extname } from 'node:path'
 import { text } from 'node:stream/consumers'
 import { getSystemErrorMap, parseArgs } from 'node:util'
 import { version } from '../../package.json'
-import { parsePlan, planSummary, type Issue, type Plan } from '../plan.ts'
+import { parsePlan, planFileName, planSummary, type Issue, type Plan } from '../plan.ts'
 import { HELP } from './help.ts'
 import { planToIcs } from './ics.ts'
 import { svgToPng } from './png.ts'
@@ -125,14 +125,19 @@ const ics: Command = async (invocation, streams) => {
   return EXIT_SUCCESS
 }
 
-const render: Command = async (invocation, streams) => {
-  const { output } = invocation
-  if (output === undefined) throw new Error('"render" needs -o <out.svg|out.png>')
+function rendererFor(output: string): Renderer {
   const renderer = RENDERERS.get(extname(output).toLowerCase())
   if (!renderer) throw new Error(`"render" writes .svg or .png files, not "${output}"`)
+  return renderer
+}
+
+const render: Command = async (invocation, streams) => {
+  if (invocation.output !== undefined) rendererFor(invocation.output)
   const plan = await exportablePlan(invocation, streams)
   if (!plan) return EXIT_PLAN_ISSUES
-  await writeOutput(output, await renderer(plan))
+  const output = invocation.output ?? planFileName(plan)
+  await writeOutput(output, await rendererFor(output)(plan))
+  if (invocation.output === undefined) streams.stdout.write(`${output}\n`)
   return EXIT_SUCCESS
 }
 

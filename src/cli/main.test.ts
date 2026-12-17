@@ -217,8 +217,18 @@ describe('render', () => {
     expect(await exists(output)).toBe(false)
   })
 
-  test('needs -o', async () => {
-    expect(await runCli(['render', 'plan.yaml'], '')).toEqual(usage('"render" needs -o <out.svg|out.png>'))
+  test('without -o writes a PNG named like the site download in the current directory', async () => {
+    const file = await workspace.write('plan.yaml', SMALL_PLAN)
+    const cwd = process.cwd()
+    process.chdir(workspace.path(''))
+
+    try {
+      expect(await runCli(['render', file], '')).toEqual({ code: 0, stdout: 'lima-weekend.png\n', stderr: '' })
+    } finally {
+      process.chdir(cwd)
+    }
+    const png = await readFile(workspace.path('lima-weekend.png'))
+    expect([...png.subarray(0, 4)]).toEqual([0x89, 0x50, 0x4e, 0x47])
   })
 
   test.each(['trip.pdf', 'trip', 'trip.svg.txt'])('refuses the output %s before reading the plan', async (output) => {
@@ -234,7 +244,7 @@ describe('usage', () => {
   })
 
   test('documents every command, option and exit code in the help', () => {
-    for (const fragment of ['check <file>', 'ics <file> [-o <out.ics>]', 'render <file> -o <out.svg|out.png>', '--output', '--help', '--version', 'Exit codes:', 'violet, indigo, cyan', 'npx -y github:marco-carvalho/planfile']) {
+    for (const fragment of ['check <file>', 'ics <file> [-o <out.ics>]', 'render <file> [-o <out.svg|out.png>]', '--output', '--help', '--version', 'Exit codes:', 'violet, indigo, cyan', 'npx -y github:marco-carvalho/planfile']) {
       expect(HELP).toContain(fragment)
     }
   })

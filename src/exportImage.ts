@@ -1,16 +1,4 @@
 import { toBlob } from 'html-to-image'
-import type { Plan } from './plan.ts'
-
-export function planFileName(plan: Plan): string {
-  const slug = plan.title
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 60)
-  return `${slug || 'plan'}.png`
-}
 
 export async function downloadPlanImage(node: HTMLElement, fileName: string): Promise<void> {
   const blob = await toBlob(node, {

@@ -288,3 +288,14 @@ export function parsePlan(source: string): { plan: Plan | null; issues: Issue[] 
     issues,
   }
 }
+
+export function planFileName(plan: Plan): string {
+  const slug = plan.title
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 60)
+  return `${slug || 'plan'}.png`
+}
