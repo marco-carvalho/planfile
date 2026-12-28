@@ -6,7 +6,7 @@ import { parsePlan } from '../plan.ts'
 import { HELP } from './help.ts'
 import { planToIcs } from './ics.ts'
 import { planToSvg } from './svg.ts'
-import { createWorkspace, pngSize, runCli, SMALL_PLAN, svgSize, type Workspace } from './testing/cli.ts'
+import { createWorkspace, pngSize, runCli, SMALL_PLAN, type Workspace } from './testing/cli.ts'
 
 const NOW = new Date('2026-12-17T16:33:05.123Z')
 const USAGE_HINT = 'Run "planfile --help" for usage.\n'
@@ -175,15 +175,14 @@ describe('render', () => {
     expect(await readFile(output, 'utf8')).toBe(planToSvg(parsePlan(SMALL_PLAN).plan!))
   })
 
-  test('writes a PNG at twice the SVG size', async () => {
+  test('writes a PNG large enough for WhatsApp HD', async () => {
     const file = await workspace.write('plan.yaml', SMALL_PLAN)
     const output = workspace.path('trip.PNG')
 
     expect(await runCli(['render', file, '-o', output], '')).toEqual({ code: 0, stdout: '', stderr: '' })
     const png = await readFile(output)
-    const svg = svgSize(planToSvg(parsePlan(SMALL_PLAN).plan!))
     expect([...png.subarray(0, 8)]).toEqual([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
-    expect(pngSize(png)).toEqual({ width: svg.width * 2, height: svg.height * 2 })
+    expect(pngSize(png)).toEqual({ width: 3096, height: 5212 })
   })
 
   test('reads standard input', async () => {

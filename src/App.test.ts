@@ -16,6 +16,11 @@ function storageFailure(): never {
   throw new DOMException('Storage is unavailable', 'SecurityError')
 }
 
+async function downloadedImage(link: HTMLAnchorElement): Promise<ImageBitmap> {
+  const response = await fetch(link.href)
+  return createImageBitmap(await response.blob())
+}
+
 async function typeAtEndOfFirstLine(text: string): Promise<void> {
   await userEvent.click(document.querySelector<HTMLElement>('.cm-line')!)
   await userEvent.keyboard(`{End}${text}`)
@@ -179,6 +184,31 @@ describe('download image', () => {
     vi.advanceTimersByTime(10_000)
     expect(revoke).toHaveBeenCalledWith(link.href)
     expect(page.getByRole('alert').query()).toBeNull()
+  })
+
+  test('downloads an image large enough for WhatsApp HD', async () => {
+    await openPlan(PLAN)
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+
+    await userEvent.click(button('Download image'))
+    await expect.poll(() => click.mock.contexts).toHaveLength(1)
+
+    const { width, height } = await downloadedImage(click.mock.contexts[0] as HTMLAnchorElement)
+    expect(Math.min(width, height)).toBeGreaterThanOrEqual(3095)
+    expect(Math.max(width, height)).toBeGreaterThanOrEqual(4127)
+  })
+
+  test('falls back to twice the calendar size when the browser cannot encode the HD image', async () => {
+    await openPlan(PLAN)
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+    vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementationOnce((callback) => callback(null))
+
+    await userEvent.click(button('Download image'))
+    await expect.poll(() => click.mock.contexts).toHaveLength(1)
+
+    const { width, height } = await downloadedImage(click.mock.contexts[0] as HTMLAnchorElement)
+    const calendar = heading('Drag test').element().closest('header')!.parentElement!
+    expect({ width, height }).toEqual({ width: calendar.offsetWidth * 2, height: calendar.offsetHeight * 2 })
   })
 
   test('reports when the browser cannot encode the image and clears the error with the draft', async () => {
