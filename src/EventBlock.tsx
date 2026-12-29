@@ -49,8 +49,8 @@ export function EventBlock({
       {!segment.continuesBefore && (
         <div data-drag-mode="start" className="absolute inset-x-0 top-0 h-1.5 cursor-ns-resize" />
       )}
+      {box.timeLabel && <div className="float-right ml-1 whitespace-nowrap opacity-70">{box.timeLabel}</div>}
       <div className="font-medium">{event.title}</div>
-      {box.showTime && <div className="opacity-70">{formatRange(event)}</div>}
       {!segment.continuesAfter && (
         <div data-drag-mode="end" className="absolute inset-x-0 bottom-0 h-1.5 cursor-ns-resize" />
       )}

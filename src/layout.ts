@@ -1,4 +1,4 @@
-import type { PlanEvent } from './plan.ts'
+import { formatRange, type PlanEvent } from './plan.ts'
 import { daysBetween, formatMinutes, MINUTES_PER_DAY } from './time.ts'
 
 export const HOUR_HEIGHT = 46
@@ -152,6 +152,8 @@ export const BLOCK_TRIM_X = 3
 const BLOCK_GAP = 2
 const BLOCK_MIN_HEIGHT = 14
 const BLOCK_RADIUS = 6
+const RANGE_MIN_HEIGHT = 29
+const RANGE_MAX_COLUMNS = 2
 
 export type SegmentBox = {
   top: number
@@ -160,7 +162,13 @@ export type SegmentBox = {
   widthRatio: number
   topRadius: number
   bottomRadius: number
-  showTime: boolean
+  timeLabel: string
+}
+
+function timeLabel({ event, continuesBefore, columnCount }: EventSegment, height: number): string {
+  if (continuesBefore) return ''
+  if (height < RANGE_MIN_HEIGHT || columnCount > RANGE_MAX_COLUMNS) return formatMinutes(event.startMinutes)
+  return formatRange(event)
 }
 
 export function segmentBox(segment: EventSegment, startHour: number): SegmentBox {
@@ -174,7 +182,7 @@ export function segmentBox(segment: EventSegment, startHour: number): SegmentBox
     widthRatio: 1 / segment.columnCount,
     topRadius: segment.continuesBefore ? 0 : BLOCK_RADIUS,
     bottomRadius: segment.continuesAfter ? 0 : BLOCK_RADIUS,
-    showTime: !segment.continuesBefore,
+    timeLabel: timeLabel(segment, height),
   }
 }
 

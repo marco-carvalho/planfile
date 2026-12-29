@@ -1,6 +1,6 @@
 import { describe, expect, test, vi } from 'vitest'
 import { page, userEvent } from 'vitest/browser'
-import { eventBlock, openPlan, PLAN, renderApp, STORAGE_KEY } from './testing/app.ts'
+import { boxOf, eventBlock, openPlan, PLAN, renderApp, STORAGE_KEY } from './testing/app.ts'
 
 const SAMPLE_TITLE = 'Atacama/Cusco/Lima Itinerary'
 
@@ -143,6 +143,26 @@ events:
     await expect.element(page.getByText(/^line /)).not.toBeInTheDocument()
     await expect.element(page.getByText('1 event · 1 day')).toBeVisible()
     expect(eventBlock('Lunch').textContent).toContain('12:00 - 13:00')
+  })
+
+  test('shows the time in the top right corner, beside the title', async () => {
+    await openPlan('events:\n  - { title: "Lunch", datetime: "2026-01-05 12:00" }\n')
+    const time = page.getByText('12:00 - 13:00', { exact: true })
+    await expect.element(time).toBeVisible()
+
+    const block = boxOf(eventBlock('Lunch'))
+    const timeBox = boxOf(time.element())
+    const titleBox = boxOf(page.getByText('Lunch', { exact: true }).element())
+
+    expect(block.x + block.width - (timeBox.x + timeBox.width)).toBeCloseTo(5, 0)
+    expect(timeBox.y).toBeCloseTo(titleBox.y, 0)
+  })
+
+  test('shows only the start time in short events', async () => {
+    await openPlan('events:\n  - { title: "Boat", datetime: "2026-01-05 08:30", duration: 25 }\n')
+
+    await expect.element(page.getByText('08:30', { exact: true })).toBeVisible()
+    expect(eventBlock('Boat').textContent).not.toContain('08:55')
   })
 
   test('asks for a plan when the document is blank', async () => {

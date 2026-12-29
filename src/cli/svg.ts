@@ -11,12 +11,11 @@ import {
   segmentBox,
   type CalendarLayout,
   type EventSegment,
-  type SegmentBox,
 } from '../layout.ts'
-import { formatRange, PALETTE, type Plan } from '../plan.ts'
+import { PALETTE, type Plan } from '../plan.ts'
 import { colorOfClass } from '../tailwindColors.ts'
 import { formatDayLabel } from '../time.ts'
-import { escapeXml, wrapText } from './text.ts'
+import { escapeXml, textWidth, wrapText } from './text.ts'
 
 const FONT_FAMILY =
   "-apple-system, system-ui, 'Segoe UI', Roboto, 'Helvetica Neue', 'Noto Sans', Arial, 'Liberation Sans', 'DejaVu Sans', sans-serif"
@@ -40,6 +39,7 @@ const HOUR_LABEL_RIGHT = 8
 const BLOCK_PADDING_X = 4
 const BLOCK_PADDING_Y = 2
 const EVENT_TIME_OPACITY = 0.7
+const TIME_GAP = 4
 
 const COLORS = {
   background: colorOfClass('bg-white'),
@@ -68,8 +68,6 @@ type TextRun = {
   anchor: TextAnchor
   opacity?: number
 }
-
-type BlockLine = { text: string; style: TextStyle; opacity?: number }
 
 type Column = { x: number; top: number; width: number; height: number }
 
@@ -176,19 +174,28 @@ function gutterSvg(hours: number[], top: number): string {
   ].join('')
 }
 
-function blockLines(segment: EventSegment, box: SegmentBox, width: number): BlockLine[] {
-  const times = box.showTime ? wrapText(formatRange(segment.event), EVENT_TIME_STYLE.size, width) : []
-  return [
-    ...wrapText(segment.event.title, EVENT_TITLE_STYLE.size, width).map((text) => ({ text, style: EVENT_TITLE_STYLE })),
-    ...times.map((text) => ({ text, style: EVENT_TIME_STYLE, opacity: EVENT_TIME_OPACITY })),
-  ]
+function timeText(label: string, content: Rect, color: string): string {
+  if (label === '') return ''
+  return textRun({
+    text: label,
+    x: content.x + content.width,
+    top: content.y,
+    style: EVENT_TIME_STYLE,
+    color,
+    anchor: 'end',
+    opacity: EVENT_TIME_OPACITY,
+  })
 }
 
-function blockText(lines: BlockLine[], content: Rect, color: string): string {
+function firstLineWidth(label: string, width: number): number {
+  return label === '' ? width : width - textWidth(label, EVENT_TIME_STYLE.size) - TIME_GAP
+}
+
+function titleText(lines: string[], content: Rect, color: string): string {
   return lines
-    .map((line, index) => ({ ...line, top: content.y + index * EVENT_TITLE_STYLE.lineHeight }))
-    .filter((line) => line.top < content.y + content.height)
-    .map((line) => textRun({ ...line, x: content.x, color, anchor: 'start' }))
+    .map((text, index) => ({ text, top: content.y + index * EVENT_TITLE_STYLE.lineHeight }))
+    .filter((line) => line.text !== '' && line.top < content.y + content.height)
+    .map((line) => textRun({ ...line, x: content.x, style: EVENT_TITLE_STYLE, color, anchor: 'start' }))
     .join('')
 }
 
@@ -211,12 +218,18 @@ function blockSvg(segment: EventSegment, column: Column, startHour: number): str
     width: inner.rect.width - BLOCK_PADDING_X * 2,
     height: inner.rect.height - BLOCK_PADDING_Y,
   }
-  const lines = blockLines(segment, box, content.width)
+  const textColor = colorOfClass(colors.text)
+  const lines = wrapText(
+    segment.event.title,
+    EVENT_TITLE_STYLE.size,
+    content.width,
+    firstLineWidth(box.timeLabel, content.width),
+  )
   const clipId = `clip-${segment.key}`
   return [
     `<path d="${shapePath(shape)}" fill="${colorOfClass(colors.bg)}"/>`,
     `<clipPath id="${clipId}"><path d="${shapePath(inner)}"/></clipPath>`,
-    `<g clip-path="url(#${clipId})">${blockText(lines, content, colorOfClass(colors.text))}</g>`,
+    `<g clip-path="url(#${clipId})">${timeText(box.timeLabel, content, textColor)}${titleText(lines, content, textColor)}</g>`,
     `<path d="${shapePath(inset(shape, BORDER / 2))}" fill="none" stroke="${colorOfClass(colors.border)}" stroke-width="${BORDER}"/>`,
   ].join('')
 }

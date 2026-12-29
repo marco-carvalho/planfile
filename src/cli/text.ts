@@ -33,12 +33,14 @@ export function textWidth(text: string, fontSize: number): number {
   return [...text].reduce((total, glyph) => total + (GLYPH_WIDTHS.get(glyph) ?? DEFAULT_GLYPH_WIDTH), 0) * fontSize
 }
 
-export function wrapText(text: string, fontSize: number, maxWidth: number): string[] {
+export function wrapText(text: string, fontSize: number, maxWidth: number, firstLineWidth = maxWidth): string[] {
   const words = text.trim().split(/\s+/)
-  const lines = [words[0]!]
+  const startsBelow = firstLineWidth < maxWidth && textWidth(words[0]!, fontSize) > firstLineWidth
+  const lines = startsBelow ? ['', words[0]!] : [words[0]!]
   for (const word of words.slice(1)) {
     const candidate = `${lines.at(-1)} ${word}`
-    if (textWidth(candidate, fontSize) <= maxWidth) lines[lines.length - 1] = candidate
+    const limit = lines.length === 1 ? firstLineWidth : maxWidth
+    if (textWidth(candidate, fontSize) <= limit) lines[lines.length - 1] = candidate
     else lines.push(word)
   }
   return lines

@@ -68,10 +68,10 @@ describe('planToSvg', () => {
     expect(svg).toContain('fill="#c6d2ff"/>')
     expect(svg).toContain('fill="none" stroke="#7c86ff" stroke-width="1"/>')
     expect(blockGroup(svg, 'event-0-2026-08-21')).toContain('fill="#312c85" text-anchor="start">Flight, LA2414</text>')
-    expect(blockGroup(svg, 'event-0-2026-08-21')).toContain('fill="#312c85" fill-opacity="0.7" text-anchor="start">22:30 - 00:00</text>')
+    expect(blockGroup(svg, 'event-0-2026-08-21')).toContain('fill="#312c85" fill-opacity="0.7" text-anchor="end">22:30 - 00:00</text>')
     expect(svg).toContain('fill="#fff085"/>')
     expect(svg).toContain('stroke="#fdc700"')
-    expect(blockGroup(svg, 'event-1-2026-08-22')).toContain('fill="#733e0a" text-anchor="start">Ceviche; at Isolina</text>')
+    expect(blockGroup(svg, 'event-1-2026-08-22')).toContain('fill="#733e0a" text-anchor="start">Ceviche; at</text>')
     expect(svg).toContain('<clipPath id="clip-event-1-2026-08-22"><path d="M213,91H345A5,5 0 0 1 350,96')
   })
 
@@ -121,7 +121,33 @@ describe('planToSvg', () => {
       planOf('events:\n  - { title: "Quick coffee at the corner bakery before leaving", datetime: "2026-01-05 10:00", duration: 15 }\n'),
     )
 
-    expect(texts(blockGroup(svg, 'event-0-2026-01-05'))).toEqual(['Quick coffee at the corner'])
+    expect(texts(blockGroup(svg, 'event-0-2026-01-05'))).toEqual(['10:00', 'Quick coffee at the'])
+  })
+
+  test('puts the time in the top right corner and wraps the title around it', () => {
+    const svg = planToSvg(
+      planOf('events:\n  - { title: "Walk along the beach before lunch", datetime: "2026-01-05 10:00" }\n'),
+    )
+    const block = blockGroup(svg, 'event-0-2026-01-05')
+
+    expect(texts(block)).toEqual(['10:00 - 11:00', 'Walk along the', 'beach before lunch'])
+    expect(block).toMatch(/<text x="198" y="([\d.]+)" [^>]*text-anchor="end">10:00 - 11:00<\/text><text x="64" y="\1" /)
+  })
+
+  test('starts the title below the time when they do not fit side by side', () => {
+    const svg = planToSvg(
+      planOf('events:\n  - { title: Breakfast, datetime: "2026-01-05 10:00" }\n  - { title: B, datetime: "2026-01-05 10:00" }\n'),
+    )
+    const [time, title] = [...blockGroup(svg, 'event-0-2026-01-05').matchAll(/ y="([\d.]+)"/g)].map((match) => Number(match[1]))
+
+    expect(title! - time!).toBeCloseTo(11.5)
+  })
+
+  test('shows only the start time when three events share a day column', () => {
+    const event = '  - { title: A, datetime: "2026-01-05 10:00" }\n'
+    const svg = planToSvg(planOf(`events:\n${event.repeat(3)}`))
+
+    expect(texts(blockGroup(svg, 'event-0-2026-01-05'))).toEqual(['10:00', 'A'])
   })
 
   test('wraps words that contain characters outside the measured set', () => {
@@ -130,9 +156,9 @@ describe('planToSvg', () => {
     )
 
     expect(texts(blockGroup(svg, 'event-0-2026-01-05'))).toEqual([
-      'Café Tortoni → Ateneo ✨',
-      'Grand Splendid',
       '10:00 - 12:00',
+      'Café Tortoni →',
+      'Ateneo ✨ Grand Splendid',
     ])
   })
 })
