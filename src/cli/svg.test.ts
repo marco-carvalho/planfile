@@ -121,7 +121,7 @@ describe('planToSvg', () => {
       planOf('events:\n  - { title: "Quick coffee at the corner bakery before leaving", datetime: "2026-01-05 10:00", duration: 15 }\n'),
     )
 
-    expect(texts(blockGroup(svg, 'event-0-2026-01-05'))).toEqual(['10:00', 'Quick coffee at the'])
+    expect(texts(blockGroup(svg, 'event-0-2026-01-05'))).toEqual(['10:00 - 10:15', 'Quick coffee at'])
   })
 
   test('puts the time in the top right corner and wraps the title around it', () => {

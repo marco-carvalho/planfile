@@ -152,7 +152,6 @@ export const BLOCK_TRIM_X = 3
 const BLOCK_GAP = 2
 const BLOCK_MIN_HEIGHT = 14
 const BLOCK_RADIUS = 6
-const RANGE_MIN_HEIGHT = 29
 const RANGE_MAX_COLUMNS = 2
 
 export type SegmentBox = {
@@ -165,9 +164,9 @@ export type SegmentBox = {
   timeLabel: string
 }
 
-function timeLabel({ event, continuesBefore, columnCount }: EventSegment, height: number): string {
+function timeLabel({ event, continuesBefore, columnCount }: EventSegment): string {
   if (continuesBefore) return ''
-  if (height < RANGE_MIN_HEIGHT || columnCount > RANGE_MAX_COLUMNS) return formatMinutes(event.startMinutes)
+  if (columnCount > RANGE_MAX_COLUMNS) return formatMinutes(event.startMinutes)
   return formatRange(event)
 }
 
@@ -182,7 +181,7 @@ export function segmentBox(segment: EventSegment, startHour: number): SegmentBox
     widthRatio: 1 / segment.columnCount,
     topRadius: segment.continuesBefore ? 0 : BLOCK_RADIUS,
     bottomRadius: segment.continuesAfter ? 0 : BLOCK_RADIUS,
-    timeLabel: timeLabel(segment, height),
+    timeLabel: timeLabel(segment),
   }
 }
 

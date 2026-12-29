@@ -158,11 +158,11 @@ events:
     expect(timeBox.y).toBeCloseTo(titleBox.y, 0)
   })
 
-  test('shows only the start time in short events', async () => {
+  test('shows the start and end times in short events', async () => {
     await openPlan('events:\n  - { title: "Boat", datetime: "2026-01-05 08:30", duration: 25 }\n')
 
-    await expect.element(page.getByText('08:30', { exact: true })).toBeVisible()
-    expect(eventBlock('Boat').textContent).not.toContain('08:55')
+    await expect.element(page.getByText('1 event · 1 day')).toBeVisible()
+    expect(eventBlock('Boat').textContent).toContain('08:30 - 08:55')
   })
 
   test('asks for a plan when the document is blank', async () => {
